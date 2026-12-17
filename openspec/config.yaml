@@ -1,0 +1,25 @@
+schema: spec-driven
+githubCopilot:
+  cloudAgent: false
+
+# Quote any rule that contains ": ". Unquoted, YAML reads it as a mapping and OpenSpec
+# silently ignores every rule in that list. After editing this file, check that the next
+# proposal actually follows the rules.
+
+context: |
+  FILL IN: one paragraph on what the system does (copy from docs/decisions.md).
+  Every requirement has a stable ID (REQ-001, REQ-002, ...) that never changes or gets reused.
+  Every requirement must trace to at least one Gherkin scenario tagged with that ID.
+
+rules:
+  proposal:
+    - State what is out of scope
+    - 'When docs/architecture.md has a "Principles" section or docs/adr/ holds decision records, include an "## Architecture fit" section: say that the change follows them, or name each departure, why it is needed, and which record it overrides. Otherwise leave the section out'
+    - 'Include an "## Operational concerns" section with one line each for Metrics, Alerts, Performance and Scalability. For each, say whether this change needs it and why. When it is needed, state a measurable target (for example a p95 latency, a request rate, an alert condition or a metric name) and how a task will verify it'
+  specs:
+    - Give each requirement its REQ ID in the heading
+    - Write scenarios in Given/When/Then form so they can be copied into Cucumber feature files unchanged
+  tasks:
+    - Write or update the Cucumber scenario before the code that makes it pass
+    - Keep each task under 2 hours
+    - 'For each operational concern the proposal marks as needed, include a task that implements it and a task or scenario that verifies it'

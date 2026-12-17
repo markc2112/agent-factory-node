@@ -1,0 +1,21 @@
+{
+  "testCommand": "npm test",
+  "countPattern": "(?<total>\\d+) scenarios? \\((?:[^)]*?(?<passed>\\d+) passed)?",
+  "checkCommands": [
+    "npm run typecheck"
+  ],
+  "implementerCommand": "codex exec --sandbox workspace-write -",
+  "implementerName": "Codex",
+  "reviewerCommand": "claude -p --tools Read,Grep,Glob",
+  "drafterCommand": "claude -p --tools Read,Grep,Glob",
+  "planReviewerCommand": "codex exec --sandbox read-only -",
+  "planFixerCommand": "claude -p --tools Read,Grep,Glob,Edit,Write --permission-mode acceptEdits",
+  "protectedPaths": [
+    "*.feature"
+  ],
+  "ignoredPaths": [
+    ".factory/*",
+    "prompts/*"
+  ],
+  "maxTries": 3
+}

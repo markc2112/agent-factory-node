@@ -1,0 +1,25 @@
+{
+  "name": "app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "cucumber-js",
+    "test:coverage": "c8 cucumber-js",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@cucumber/cucumber": "^13.3.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.5",
+    "c8": "^12.0.0",
+    "typescript": "^7.0.2"
+  }
+}

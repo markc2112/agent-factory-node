@@ -1,0 +1,7 @@
+{
+  "default": {
+    "paths": ["tests/features/**/*.feature"],
+    "import": ["tests/steps/**/*.ts"],
+    "format": ["progress", "junit:test-results/cucumber.xml", "html:test-results/cucumber.html"]
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+coverage/
+test-results/
+.factory/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.vscode/*
+!.vscode/settings.json
+.idea/

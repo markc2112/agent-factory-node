@@ -1,0 +1,10 @@
+# Merge these into openspec/config.yaml. Keep the quotes: a rule that contains ": "
+# must be quoted, or OpenSpec silently ignores the whole rule list.
+
+context: |
+  Modeled on a GxP-regulated system (GAMP 5 Category 5, custom code).
+  Electronic records and signatures follow 21 CFR Part 11 as described in AGENTS.md.
+
+rules:
+  proposal:
+    - 'Include an "Impact assessment" section (affected requirements, data, audit trail, signatures, risk to the patient: low/medium/high). This is the change-control record'

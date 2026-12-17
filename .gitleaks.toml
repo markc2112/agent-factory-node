@@ -1,0 +1,3 @@
+# The baseline scan found no secrets, so there are no test values to allowlist.
+[extend]
+useDefault = true
