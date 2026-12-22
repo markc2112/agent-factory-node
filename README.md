@@ -10,7 +10,8 @@ What you get on day one:
 - `AGENTS.md` with the light-core rules: test-first, run tests before claiming done, small batches, CI green before merge, and a person merges
 - The factory loop, which runs one task through implement, test, check and review: `factory-loop.mjs` (Node, any platform) and `factory-loop.ps1` (PowerShell), both driven by `factory.config.json`
 - The factory driver, `factory-run.mjs`, which runs a whole OpenSpec change task by task through the loop and stops for your decision at each gate: the plan, each prompt, each result and the pull request
-- `gxp/`, an optional add-on for regulated projects
+- `gxp/`, an optional add-on for FDA-regulated projects
+- `manufacturing/`, an optional add-on for manufacturing projects that work to industry standards such as ASTM or ISO 9001
 
 How the pieces fit is in `docs/software-factory.md`.
 
@@ -60,7 +61,7 @@ Accounts: Codex needs a ChatGPT plan or an OpenAI API key, and Claude Code needs
 2. Check the tools: run `npm ci`, then `npm test`, which should pass 1 of 1 scenarios. `openspec list` should show no changes.
 3. Run a Grill Me session and fill in `docs/decisions.md`.
 4. Fill in the `FILL IN` markers in `AGENTS.md` and `openspec/config.yaml`. Search the repo for `FILL IN` to find them all.
-5. For a regulated project, apply the add-on now: follow `gxp/README.md`.
+5. If an add-on applies, apply it now: follow `gxp/README.md` for an FDA-regulated project, or `manufacturing/README.md` for a manufacturing project. Use one add-on at most, and delete the other folder.
 6. Test the loop before any real work. From the repo root, with either script:
 
    ```
@@ -93,7 +94,7 @@ If a bug fix turns out to change what a requirement says, it is a feature: stop 
 
 Ask Claude to question you one question at a time until the scope is agreed, then to write the decisions down. The `factory-guide` skill knows the questions to ask, so "Grill me on a new project: <the idea>" is enough. To run it without the skill, a starting prompt:
 
-> Grill me on a new project, one question at a time, until we agree on the scope: <the idea>. Ask about: who it is for and the problem it solves; the core rules of the domain; what is out of scope; the stack and what it must integrate with; data and how long it is kept; metrics, alerts, performance and scale; risks and anything regulated; and how we will know it is done. If docs/architecture.md holds an approved architecture, read it and docs/adr/ first and don't reopen them. Push back when my answers are vague or contradict each other. When we agree, write docs/decisions.md with a decisions table, an out-of-scope list, and numbered requirements (REQ-001, REQ-002, ...), each one sentence that a test could check, with the first slice marked. Then fill in the FILL IN markers in AGENTS.md and openspec/config.yaml.
+> Grill me on a new project, one question at a time, until we agree on the scope: <the idea>. Ask about: who it is for and the problem it solves; the core rules of the domain; what is out of scope; the stack and what it must integrate with; data and how long it is kept; metrics, alerts, performance and scale; risks; which controls apply (the light core alone, the gxp/ add-on for an FDA-regulated product, or the manufacturing/ add-on for a plant that works to industry standards such as ASTM or ISO 9001); and how we will know it is done. If docs/architecture.md holds an approved architecture, read it and docs/adr/ first and don't reopen them. Push back when my answers are vague or contradict each other. When we agree, write docs/decisions.md with a decisions table, an out-of-scope list, and numbered requirements (REQ-001, REQ-002, ...), each one sentence that a test could check, with the first slice marked. Record the controls in the Controls row. Then fill in the FILL IN markers in AGENTS.md and openspec/config.yaml, and if an add-on was chosen, apply it by following its README. If none was chosen, delete both add-on folders.
 
 ### OpenSpec
 

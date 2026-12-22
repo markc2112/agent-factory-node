@@ -8,7 +8,7 @@ The light core is enough for most teams. Use this add-on when the system is GxP-
 2. Merge `openspec-gxp.yaml` into `openspec/config.yaml`: add its `context` lines to the existing context, and its rules to the matching rule lists.
 3. Copy `validation-plan.md` to `docs/` and fill it in as requirements are agreed.
 4. Commit these changes in one pull request before the first OpenSpec proposal, so every requirement is planned under the same rules.
-5. Delete this folder.
+5. Delete this folder, and delete `manufacturing/` too.
 
 ## What changes, compared with the light core
 

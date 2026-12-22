@@ -42,9 +42,9 @@ Before the owner runs the driver on a new change, remind them to start from an u
 
 If `docs/architecture.md` exists and the owner says it is approved, read it and the records in `docs/adr/` first and treat them as given: ask about scope and requirements within them, not about reopening them.
 
-Question the owner one question at a time until the scope is agreed. Ask about: who it is for and the problem it solves; the core rules of the domain; what is out of scope; the stack and what it must integrate with; data and how long it is kept; metrics, alerts, performance and scale; risks and anything regulated; and how we will know it is done. Push back when an answer is vague or contradicts an earlier one.
+Question the owner one question at a time until the scope is agreed. Ask about: who it is for and the problem it solves; the core rules of the domain; what is out of scope; the stack and what it must integrate with; data and how long it is kept; metrics, alerts, performance and scale; risks; which controls apply (the light core alone, the gxp/ add-on for an FDA-regulated product, or the manufacturing/ add-on for a plant that works to industry standards such as ASTM or ISO 9001); and how we will know it is done. Push back when an answer is vague or contradicts an earlier one.
 
-When the owner agrees, write `docs/decisions.md`: a decisions table, an out-of-scope list, and numbered requirements (REQ-001, REQ-002, ...), each one sentence that a test could check, with the first slice marked. Fill in the `FILL IN` markers in `AGENTS.md` and `openspec/config.yaml`. Show the owner, then commit.
+When the owner agrees, write `docs/decisions.md`: a decisions table, an out-of-scope list, and numbered requirements (REQ-001, REQ-002, ...), each one sentence that a test could check, with the first slice marked. Record the chosen controls in the Controls row. Fill in the `FILL IN` markers in `AGENTS.md` and `openspec/config.yaml`. If an add-on was chosen, apply it by following its README, which ends with deleting both add-on folders; if none was chosen, delete both folders. Show the owner, then commit.
 
 ## 4. Propose a requirement
 
