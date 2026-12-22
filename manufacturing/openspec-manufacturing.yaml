@@ -1,0 +1,13 @@
+# Merge these into openspec/config.yaml. Keep the quotes: a rule that contains ": "
+# must be quoted, or OpenSpec silently ignores the whole rule list.
+
+context: |
+  Supports a manufacturing plant that works to industry standards and outside certification
+  (FILL IN: for example ASTM D2241, AWWA C900, NSF/ANSI 61, ISO 9001). It is not FDA-regulated.
+  Quality records follow the rules in AGENTS.md.
+
+rules:
+  proposal:
+    - 'Include an "## Impact assessment" section: affected requirements, affected quality records, the standards the change touches, and the impact on the customer (low/medium/high) with the reason'
+  tasks:
+    - 'When a change touches lot release or quality records, include a scenario that proves the release block or the add-only rule still holds'
