@@ -28,6 +28,11 @@
 //   node factory-run.mjs --change <change-name> [--auto] [--trust-prompts] [--skip-plan-review] [--no-teach-back]
 //   node factory-run.mjs --change <change-name> --close-out
 //
+// --answers <file> takes the answers to the gates' questions from a JSON file, by key, instead of
+// the terminal; factory-ci.mjs writes it from the owner's /factory comment. A question without an
+// answer is saved to .factory/question.md and the driver exits with code 3. Gate 1 then runs once:
+// later runs for the same change skip it.
+//
 // --auto keeps Gate 1 and Gate 5 with the owner and runs the rest without stopping: it uses each
 // drafted prompt, commits a task (with the drafted note) only when every check passed and the
 // reviewer ended with "VERDICT: CLEAN", and opens the pull request when every task is done. On a
@@ -51,6 +56,7 @@ const { values: args } = parseArgs({
   options: {
     change: { type: 'string' },
     auto: { type: 'boolean', default: false },
+    answers: { type: 'string' },
     'trust-prompts': { type: 'boolean', default: false },
     'skip-plan-review': { type: 'boolean', default: false },
     'no-teach-back': { type: 'boolean', default: false },
@@ -71,6 +77,7 @@ const logFile = join(outDir, `run-${change}.log`);
 const summaryFile = join(outDir, `summary-${change}.md`);
 const opsFile = join(outDir, `ops-${change}.json`);
 const archDecisionFile = join(outDir, `architecture-${change}.json`);
+const planApprovedFile = join(outDir, `plan-approved-${change}`); // with --answers, gate 1 runs once
 const OPS = ['Metrics', 'Alerts', 'Performance', 'Scalability'];
 mkdirSync(outDir, { recursive: true });
 mkdirSync('prompts', { recursive: true });
@@ -96,6 +103,39 @@ function nextLine(prompt) {
   if (pendingLines.length > 0) return Promise.resolve(echo(pendingLines.shift()));
   if (inputClosed) return Promise.resolve(null);
   return new Promise((resolve) => waiting.push((line) => resolve(echo(line))));
+}
+
+// ---------- answers from a file (factory-ci.mjs) ----------
+// With --answers <file>, each question that has a key takes its answer from the file instead of
+// the terminal, and each answer is used once. A question with no answer in the file is written to
+// .factory/question.md with what the owner needs to decide it, and the driver exits with code 3,
+// so factory-ci.mjs can post it on the pull request. Nothing waits for a terminal.
+const answers = args.answers ? JSON.parse(readFileSync(args.answers, 'utf8')) : undefined;
+let questionContext = ''; // what the owner needs to see to answer the next question
+
+function needAnswer(key, question, choices) {
+  const lines = [
+    `<!-- factory-question: ${key ?? 'none'} -->`,
+    `**${question}**`,
+    '',
+    ...(choices ? Object.entries(choices).map(([k, label]) => `- \`${k}\`: ${label}`) : ['(Write the answer in your own words.)']),
+    ...(questionContext ? ['', questionContext] : []),
+  ];
+  writeFileSync(join(outDir, 'question.md'), `${lines.join('\n')}\n`);
+  log(`Needs the owner: ${key ?? question}`);
+  console.log(`\nNeeds the owner's answer (${key ?? 'no key'}): ${question}\nSaved to ${join(outDir, 'question.md')}.`);
+  process.exit(3);
+}
+
+function answerFor(key, question, choices) {
+  if (!key || !(key in answers)) needAnswer(key, question, choices);
+  const value = String(answers[key]).trim();
+  delete answers[key];
+  if (choices && !(value in choices)) stop(`The answer "${value}" for ${key} is not one of: ${Object.keys(choices).join(', ')}.`);
+  console.log(`\n${question}\n> ${value}   (from the owner's comment)`);
+  log(`Answer for ${key} from the owner's comment: ${value}`);
+  questionContext = '';
+  return value;
 }
 
 // ---------- helpers ----------
@@ -125,8 +165,9 @@ function git(command) {
   return result.stdout.trim();
 }
 
-async function ask(question, choices) {
+async function ask(question, choices, key) {
   // choices: { a: 'approve', e: 'edit', ... }. Returns the chosen key.
+  if (answers) return answerFor(key, question, choices);
   const menu = Object.entries(choices).map(([key, label]) => `[${key}] ${label}`).join('  ');
   for (;;) {
     const line = await nextLine(`\n${question}\n${menu}\n> `);
@@ -137,7 +178,8 @@ async function ask(question, choices) {
   }
 }
 
-async function askText(question) {
+async function askText(question, key) {
+  if (answers) return answerFor(key, question);
   const line = await nextLine(`${question}\n> `);
   if (line === null) stop('\nNo more input. Stopped; nothing else was changed.');
   return line.trim();
@@ -159,8 +201,13 @@ function reviewIsClean() {
 
 // Teach-back: the owner says it in their own words. Writing it is what makes it stick, and the
 // answer goes into the record (the pull request or the commit). --no-teach-back skips it.
-async function teachBack(question) {
+async function teachBack(question, key) {
   if (args['no-teach-back']) return '';
+  if (answers) {
+    const answer = await askText(question, key);
+    if (answer.length < 15) needAnswer(key, `${question} (at least one full sentence)`);
+    return answer;
+  }
   for (;;) {
     const answer = await askText(`\n${question}\n(One or two sentences in your own words. If you can't write them yet, read the diff or the plan first.)`);
     if (answer.length >= 15) return answer;
@@ -190,7 +237,7 @@ async function taskNote(task, promptFile, autoAccept = false) {
     const result = run(config.drafterCommand, request);
     if (result.status === 0) draft = (result.stdout ?? '').trim().replace(/^["']|["']$/g, '');
   }
-  if (!draft) return teachBack(`In your own words: what changed in task ${task.id}, and why?`);
+  if (!draft) return teachBack(`In your own words: what changed in task ${task.id}, and why?`, `note.${task.id}`);
   const noteFile = join(outDir, `note-${change}-task-${task.id}.md`);
   writeFileSync(noteFile, `${draft}\n`);
   if (autoAccept) {
@@ -200,7 +247,7 @@ async function taskNote(task, promptFile, autoAccept = false) {
   }
   for (;;) {
     console.log(`\nCommit note for task ${task.id}:\n  ${readFileSync(noteFile, 'utf8').trim().split('\n').join('\n  ')}`);
-    const choice = await ask('Use this note?', { a: 'accept it', e: 'edit it', w: 'write my own' });
+    const choice = await ask('Use this note?', { a: 'accept it', e: 'edit it', w: 'write my own' }, `noteChoice.${task.id}`);
     if (choice === 'a') {
       log(`Gate 3 task ${task.id}: drafted note accepted`);
       return readFileSync(noteFile, 'utf8').trim();
@@ -211,7 +258,7 @@ async function taskNote(task, promptFile, autoAccept = false) {
       continue;
     }
     log(`Gate 3 task ${task.id}: owner wrote the note`);
-    return teachBack(`In your own words: what changed in task ${task.id}, and why?`);
+    return teachBack(`In your own words: what changed in task ${task.id}, and why?`, `note.${task.id}`);
   }
 }
 
@@ -238,21 +285,22 @@ async function confirmOps() {
   const section = operationalSection();
   console.log('\n=== Operational concerns ===');
   console.log(section ?? `(The proposal has no "## Operational concerns" section.)`);
-  const answers = {};
+  const found = {};
   for (const concern of OPS) {
+    questionContext = `The plan's "Operational concerns" section:\n\n${section ?? '(missing)'}`;
     const choice = await ask(`${concern}: does this change need it?`, {
       n: 'not needed',
       y: 'needed, and the plan covers it',
       f: 'needed, but the plan misses it (stop to fix the plan)',
-    });
+    }, `ops.${concern}`);
     if (choice === 'f') {
       log(`Gate 1 operational: ${concern} needed but missing from the plan`);
       return concern;
     }
-    answers[concern] = choice === 'y' ? 'needed' : 'not needed';
+    found[concern] = choice === 'y' ? 'needed' : 'not needed';
   }
-  writeFileSync(opsFile, `${JSON.stringify(answers, null, 2)}\n`);
-  log(`Gate 1 operational: ${OPS.map((c) => `${c} ${answers[c]}`).join(', ')}`);
+  writeFileSync(opsFile, `${JSON.stringify(found, null, 2)}\n`);
+  log(`Gate 1 operational: ${OPS.map((c) => `${c} ${found[c]}`).join(', ')}`);
   return true;
 }
 
@@ -293,17 +341,18 @@ async function confirmArchitecture() {
   }
   console.log('\n=== Architecture fit ===');
   console.log(architectureFitSection() ?? '(The proposal has no "## Architecture fit" section.)');
+  questionContext = `The plan's "Architecture fit" section:\n\n${architectureFitSection() ?? '(missing)'}`;
   const choice = await ask('Does this change depart from docs/architecture.md or a decision record in docs/adr/?', {
     n: 'no, it follows the architecture',
     y: 'yes, and I approve the departure (a decision record is drafted at the close-out)',
     f: 'yes, and it should not (have an agent take the departure out of the plan)',
-  });
+  }, 'architecture');
   if (choice === 'f') {
     log('Gate 1 architecture: departure not approved; fix requested');
     return 'fix';
   }
   const decision = choice === 'y'
-    ? { departs: true, reason: await askText('What is the departure, and why do you approve it?') }
+    ? { departs: true, reason: await askText('What is the departure, and why do you approve it?', 'architectureReason') }
     : { departs: false };
   writeFileSync(archDecisionFile, `${JSON.stringify(decision, null, 2)}\n`);
   log(`Gate 1 architecture: ${decision.departs ? `departure approved: ${decision.reason}` : 'follows the architecture'}`);
@@ -623,10 +672,10 @@ function draftArchitecture(ids) {
 }
 
 // Shows a draft and lets the owner add it, edit it first, or leave it out. Returns true if added.
-async function reviewDraft(draftFile, question, show) {
+async function reviewDraft(draftFile, question, show, key) {
   for (;;) {
     show();
-    const choice = await ask(question, { a: 'add it', e: 'edit it first', n: 'leave it out' });
+    const choice = await ask(question, { a: 'add it', e: 'edit it first', n: 'leave it out' }, key);
     if (choice === 'e') { openEditor(draftFile); continue; }
     return choice === 'a';
   }
@@ -655,14 +704,14 @@ async function checkOpsDelivered(branch) {
       y: 'yes',
       n: 'no, stop to fix it',
       x: 'no, but merge anyway with a reason',
-    });
+    }, `delivered.${concern}`);
     if (choice === 'n') {
       log(`Gate 5 operational: ${concern} not delivered; stopped`);
       console.log(`Stopped. Add ${concern.toLowerCase()} as a task, run it, push, and run with --close-out.`);
       return false;
     }
     if (choice === 'x') {
-      const reason = await askText(`Why merge without ${concern.toLowerCase()}?`);
+      const reason = await askText(`Why merge without ${concern.toLowerCase()}?`, `deliveredReason.${concern}`);
       lines.push(`- ${concern}: needed, NOT delivered. Owner's reason: ${reason}`);
     } else {
       lines.push(`- ${concern}: needed, delivered and verified (owner confirmed)`);
@@ -694,7 +743,7 @@ async function closeOut(branch) {
     return;
   }
   const ids = changedRequirements();
-  const start = await ask(`Wait for CI on ${branch}, then close out ${change} (trace matrix, lessons, archive)?`, { y: 'yes', n: 'no' });
+  const start = await ask(`Wait for CI on ${branch}, then close out ${change} (trace matrix, lessons, archive)?`, { y: 'yes', n: 'no' }, 'closeOut');
   log(`Gate 5: ${start === 'y' ? 'waiting for CI' : 'close-out skipped'}`);
   if (start === 'n') return;
   const pr = pullRequestFor(branch);
@@ -717,7 +766,7 @@ async function closeOut(branch) {
     const result = `Pass: CI run ${ci.id} at \`${ci.sha}\`, ${counts.passed}/${total} scenarios`;
     const date = new Date().toLocaleDateString('en-CA');
     console.log(`\nTrace matrix: ${ids.join(', ')} -> ${result} (${date})`);
-    if ((await ask('Record this in the trace matrix?', { y: 'yes', n: 'no' })) === 'y') {
+    if ((await ask('Record this in the trace matrix?', { y: 'yes', n: 'no' }, 'trace')) === 'y') {
       const update = updateTraceMatrix(traceFile, ids, result, date);
       if (update.error) console.log(update.error);
       else {
@@ -732,7 +781,7 @@ async function closeOut(branch) {
   // 2. Lessons
   const lessonsFile = join('docs', 'lessons-learned.md');
   let lessonsDrafted = false;
-  if (existsSync(lessonsFile) && config.drafterCommand && (await ask('Have an agent draft the lessons section?', { y: 'yes', n: 'no' })) === 'y') {
+  if (existsSync(lessonsFile) && config.drafterCommand && (await ask('Have an agent draft the lessons section?', { y: 'yes', n: 'no' }, 'lessons')) === 'y') {
     console.log('Drafting lessons...');
     const section = draftLessons(ids);
     if (!section) console.log('The drafter returned no section. Add the lessons by hand.');
@@ -741,7 +790,7 @@ async function closeOut(branch) {
       writeFileSync(draftFile, `${section}\n`);
       for (;;) {
         console.log(`\n${readFileSync(draftFile, 'utf8')}`);
-        const choice = await ask('Add this section to the lessons?', { a: 'add it', e: 'edit it first', n: 'leave it out' });
+        const choice = await ask('Add this section to the lessons?', { a: 'add it', e: 'edit it first', n: 'leave it out' }, 'lessonsAdd');
         if (choice === 'e') { openEditor(draftFile); continue; }
         if (choice === 'a') {
           const current = readFileSync(lessonsFile, 'utf8').trimEnd();
@@ -756,7 +805,7 @@ async function closeOut(branch) {
 
   // 3. Decision records
   let recordsDrafted = false;
-  if (config.drafterCommand && (await ask('Have an agent draft decision records (docs/adr/) for this change?', { y: 'yes', n: 'no' })) === 'y') {
+  if (config.drafterCommand && (await ask('Have an agent draft decision records (docs/adr/) for this change?', { y: 'yes', n: 'no' }, 'adr')) === 'y') {
     console.log('Drafting decision records...');
     const first = nextAdrNumber();
     const records = draftDecisionRecords(ids, first);
@@ -765,7 +814,7 @@ async function closeOut(branch) {
     else {
       const draftFile = join(outDir, `adr-${change}.md`);
       writeFileSync(draftFile, `${records}\n`);
-      const added = await reviewDraft(draftFile, 'Add these decision records?', () => console.log(`\n${readFileSync(draftFile, 'utf8')}`));
+      const added = await reviewDraft(draftFile, 'Add these decision records?', () => console.log(`\n${readFileSync(draftFile, 'utf8')}`), 'adrAdd');
       if (added) {
         mkdirSync(join('docs', 'adr'), { recursive: true });
         const parts = readFileSync(draftFile, 'utf8').split(/^=====\s*$/m).map((r) => r.trim()).filter(Boolean);
@@ -785,7 +834,7 @@ async function closeOut(branch) {
 
   // 4. Architecture
   let architectureDrafted = false;
-  if (config.drafterCommand && (await ask('Have an agent update docs/architecture.md for this change?', { y: 'yes', n: 'no' })) === 'y') {
+  if (config.drafterCommand && (await ask('Have an agent update docs/architecture.md for this change?', { y: 'yes', n: 'no' }, 'architectureUpdate')) === 'y') {
     console.log('Drafting the architecture update...');
     const text = draftArchitecture(ids);
     if (!text) console.log('The drafter returned nothing usable. Update docs/architecture.md by hand.');
@@ -806,7 +855,7 @@ async function closeOut(branch) {
         console.log('\nWARNING: this draft changes the "Principles" section, but no departure from the architecture was approved at gate 1. Edit the draft or leave it out unless you mean to change the principles.');
         log('Gate 5: architecture draft changes the principles without an approved departure');
       }
-      if (await reviewDraft(draftFile, 'Use this architecture update?', show)) {
+      if (await reviewDraft(draftFile, 'Use this architecture update?', show, 'architectureAdd')) {
         writeFileSync(archFile, readFileSync(draftFile, 'utf8'));
         done.push('architecture updated');
         architectureDrafted = true;
@@ -817,7 +866,7 @@ async function closeOut(branch) {
   // 5. Archive
   if (!hasTool('openspec')) {
     console.log('\nThe OpenSpec CLI is not installed, so the change was not archived. Archive it before merging.');
-  } else if ((await ask(`Validate and archive ${change}?`, { y: 'yes', n: 'no' })) === 'y') {
+  } else if ((await ask(`Validate and archive ${change}?`, { y: 'yes', n: 'no' }, 'archive')) === 'y') {
     const valid = run(`openspec validate ${change} --strict`);
     if (valid.status !== 0) {
       console.log(`Validation failed, so the change was not archived:\n${valid.stdout}${valid.stderr}`);
@@ -834,7 +883,7 @@ async function closeOut(branch) {
     return;
   }
   console.log(`\nClose-out changes:\n  ${uncommittedFiles().join('\n  ')}`);
-  const commit = await ask('Commit and push the close-out?', { y: 'yes', n: 'no, undo all of it' });
+  const commit = await ask('Commit and push the close-out?', { y: 'yes', n: 'no, undo all of it' }, 'commit');
   if (commit === 'n') {
     discardChanges();
     log('Gate 5: close-out undone');
@@ -939,7 +988,7 @@ async function fixPlan(note) {
       v: 'view the full diff',
       c: 'commit it and review the plan again',
       d: 'discard it and choose again',
-    });
+    }, 'planFixKeep');
     if (choice === 'v') {
       spawnSync('git', ['--no-pager', 'diff', '--', changeDir], { stdio: ['ignore', 'inherit', 'inherit'] });
       continue;
@@ -1001,20 +1050,22 @@ if (tasks.length === 0) stop(`No tasks found in ${tasksFile}. Tasks look like: "
 log(`Run started on branch ${git('rev-parse --abbrev-ref HEAD')}; ${tasks.filter((t) => !t.done).length} open tasks`);
 
 // Gate 1: the plan. Review, then approve, have an agent fix it, or quit; after a fix, review again.
-if (tasks.every((t) => !t.done)) {
+if (tasks.every((t) => !t.done) && !(answers && existsSync(planApprovedFile))) {
   for (;;) {
     console.log(`\n=== Plan: ${change} ===`);
     for (const t of tasks) console.log(`  [ ] ${t.id} ${t.text.length > 110 ? `${t.text.slice(0, 107)}...` : t.text}`);
     if (!args['skip-plan-review'] && config.planReviewerCommand) reviewPlan();
+    const reviewFile = join(outDir, `plan-review-${change}.md`);
+    questionContext = existsSync(reviewFile) ? `Plan review (second agent, read-only):\n\n${readFileSync(reviewFile, 'utf8').trim()}` : '';
     const choice = await ask('Approve the plan?', {
       a: 'approve and start',
       f: 'have an agent fix the plan, then review it again',
       q: 'quit to fix the plan yourself',
-    });
+    }, 'plan');
     log(`Gate 1 plan: ${{ a: 'approved', f: 'fix requested', q: 'stopped to fix the plan' }[choice]}`);
     if (choice === 'q') stop('Stopped. Fix the plan, commit it, and run this again.', 0);
     if (choice === 'f') {
-      const note = await askText('What should the fix cover? Press Enter to address every finding in the review.');
+      const note = await askText('What should the fix cover? Press Enter to address every finding in the review.', 'planFixNote');
       await fixPlan(note || 'Address every finding in the plan review.');
       tasks = readTasks();
       continue;
@@ -1024,7 +1075,7 @@ if (tasks.every((t) => !t.done)) {
       const fix = await ask(`${ops} is needed but missing from the plan.`, {
         f: `have an agent add ${ops.toLowerCase()} to the plan, then review it again`,
         q: 'quit to fix the plan yourself',
-      });
+      }, 'opsFix');
       if (fix === 'q') stop('Stopped. Add the missing operational concern to the plan (proposal, specs and tasks), commit it, and run this again.', 0);
       await fixPlan(`Add ${ops.toLowerCase()} to the plan: in the proposal's "Operational concerns" section mark it as needed with a measurable target, and add a task that implements it and a task or scenario that verifies it, with the expected counts updated.`);
       tasks = readTasks();
@@ -1037,14 +1088,18 @@ if (tasks.every((t) => !t.done)) {
     }
     break;
   }
-  const summary = await teachBack('In your own words: what does this change do, and why this design?');
+  const summary = await teachBack('In your own words: what does this change do, and why this design?', 'summary');
   if (summary) {
     writeFileSync(summaryFile, `${summary}\n`);
     log(`Gate 1 owner's summary: ${summary}`);
   }
+  writeFileSync(planApprovedFile, `${new Date().toISOString()}\n`);
 }
 
-const ownerDecided = []; // tasks where auto mode stopped and the owner decided
+// Tasks where auto mode stopped for the owner's decision, kept across runs so the pull request
+// reports them even when the decision came in a later run (a retry from GitHub, say).
+const decidedFile = join(outDir, `owner-decided-${change}.json`);
+const ownerDecided = existsSync(decidedFile) ? JSON.parse(readFileSync(decidedFile, 'utf8')) : [];
 for (const task of tasks) {
   if (task.done) continue;
 
@@ -1063,6 +1118,12 @@ for (const task of tasks) {
   } else {
     console.log(`\nUsing the existing prompt ${promptFile}.`);
   }
+  if (answers && answers[`retryNote.${task.id}`]) {
+    const note = String(answers[`retryNote.${task.id}`]).trim();
+    delete answers[`retryNote.${task.id}`];
+    appendFileSync(promptFile, `\n## Owner's note (retry)\n\n${note}\n`);
+    log(`Gate 3 task ${task.id}: retry with the owner's note: ${note}`);
+  }
 
   // Gate 2: the prompt
   let settings;
@@ -1070,7 +1131,8 @@ for (const task of tasks) {
     const read = readSettings(promptFile);
     if (read.error) {
       console.log(read.error);
-      const choice = await ask(`Fix ${promptFile}?`, { e: 'edit it', q: 'quit' });
+      questionContext = read.error;
+      const choice = await ask(`Fix ${promptFile}?`, { e: 'edit it', q: 'quit' }, `promptFix.${task.id}`);
       if (choice === 'q') stop('Stopped.', 0);
       openEditor(promptFile);
       continue;
@@ -1084,7 +1146,7 @@ for (const task of tasks) {
       log(`Gate 2 task ${task.id}: prompt used without review (${args.auto ? '--auto' : '--trust-prompts'})`);
       break;
     }
-    const choice = await ask('Run this task with this prompt?', { a: 'approve', e: 'edit the prompt', s: 'skip this task', q: 'quit' });
+    const choice = await ask('Run this task with this prompt?', { a: 'approve', e: 'edit the prompt', s: 'skip this task', q: 'quit' }, `prompt.${task.id}`);
     if (choice === 'e') { openEditor(promptFile); continue; }
     if (choice === 'q') { log(`Gate 2 task ${task.id}: stopped`); stop('Stopped. The prompt is saved; run this again to continue.', 0); }
     if (choice === 's') { log(`Gate 2 task ${task.id}: skipped`); settings = undefined; }
@@ -1115,9 +1177,25 @@ for (const task of tasks) {
         const reason = exitCode !== 0 ? 'the checks failed' : 'the review reported findings (or gave no verdict)';
         console.log(`Auto mode: stopping for you, because ${reason}.`);
         log(`Gate 3 task ${task.id}: auto mode stopped, ${reason}`);
-        if (!ownerDecided.includes(task.id)) ownerDecided.push(task.id);
+        if (!ownerDecided.includes(task.id)) {
+          ownerDecided.push(task.id);
+          writeFileSync(decidedFile, `${JSON.stringify(ownerDecided)}\n`);
+        }
       }
-      choice = await ask(exitCode === 0 ? 'Accept this task?' : 'What next?', choices);
+      if (answers) {
+        const review = existsSync(join(outDir, 'review.md')) ? readFileSync(join(outDir, 'review.md'), 'utf8').trim() : '';
+        const tests = existsSync(join(outDir, 'test.log')) ? readFileSync(join(outDir, 'test.log'), 'utf8').trim().split('\n').slice(-15).join('\n') : '';
+        const diff = (run('git diff').stdout ?? '').slice(0, 30000);
+        questionContext = [
+          `Task ${task.id}: ${task.text}`,
+          '',
+          files.length > 0 ? `Changed files: ${files.join(', ')}` : 'No files changed.',
+          ...(review ? ['', '<details><summary>Review</summary>', '', review, '', '</details>'] : []),
+          ...(tests ? ['', '<details><summary>Last test output</summary>', '', '```', tests, '```', '', '</details>'] : []),
+          ...(diff ? ['', '<details><summary>Diff (tracked files)</summary>', '', '```diff', diff, '```', '', '</details>'] : []),
+        ].join('\n');
+      }
+      choice = await ask(exitCode === 0 ? 'Accept this task?' : 'What next?', choices, `task.${task.id}`);
     }
 
     if (choice === 'c') {
@@ -1132,7 +1210,7 @@ for (const task of tasks) {
       break;
     }
     if (choice === 'r' || choice === 'f') {
-      const note = await askText('Note for the implementer (what to fix):');
+      const note = await askText('Note for the implementer (what to fix):', `redoNote.${task.id}`);
       appendFileSync(promptFile, `\n## Owner's note (redo)\n\n${note}\n`);
       if (choice === 'f') discardChanges();
       log(`Gate 3 task ${task.id}: redo ${choice === 'f' ? 'fresh' : 'on top'} with note: ${note}`);
@@ -1148,7 +1226,7 @@ for (const task of tasks) {
       continue;
     }
     if (choice === 'd') {
-      const sure = await ask('Discard every uncommitted change except prompts/ and .factory/?', { y: 'yes, discard', n: 'no, keep them' });
+      const sure = await ask('Discard every uncommitted change except prompts/ and .factory/?', { y: 'yes, discard', n: 'no, keep them' }, `discard.${task.id}`);
       if (sure === 'y') {
         discardChanges();
         log(`Gate 3 task ${task.id}: changes discarded, stopped`);
@@ -1169,14 +1247,14 @@ if (remaining.length > 0) {
 const currentBranch = git('rev-parse --abbrev-ref HEAD');
 const choice = args.auto
   ? 'y'
-  : await ask(`Every task in ${change} is done. Push ${currentBranch} and open a pull request?`, { y: 'yes', n: 'no' });
+  : await ask(`Every task in ${change} is done. Push ${currentBranch} and open a pull request?`, { y: 'yes', n: 'no' }, 'pullRequest');
 if (args.auto) console.log(`\nEvery task in ${change} is done. Auto mode: pushing ${currentBranch} and opening a pull request.`);
 log(`Gate 4: ${choice === 'y' ? `pull request requested${args.auto ? ' (auto)' : ''}` : 'no pull request'}`);
 if (choice === 'y') {
   const push = spawnSync('git', ['push', '-u', 'origin', currentBranch], { stdio: 'inherit' });
   if (push.status !== 0) stop('git push failed. Nothing else was done.');
   if (!existsSync(summaryFile)) {
-    const summary = await teachBack('In your own words: what does this change do, and why this design?');
+    const summary = await teachBack('In your own words: what does this change do, and why this design?', 'summary');
     if (summary) writeFileSync(summaryFile, `${summary}\n`);
   }
   const ownerSummary = existsSync(summaryFile) ? readFileSync(summaryFile, 'utf8').trim() : '';
@@ -1194,9 +1272,26 @@ if (choice === 'y') {
       ? `Driven by factory-run.mjs in auto mode: the owner approved the plan, and each task ran through factory-loop.mjs. ${ownerDecided.length === 0 ? 'Every task was committed without stopping, because every check passed and the review was clean.' : `Auto mode stopped for the owner's decision on task${ownerDecided.length > 1 ? 's' : ''} ${ownerDecided.join(', ')}; the others were committed without stopping, because every check passed and the review was clean.`} The owner reviews this pull request and merges when CI is green, with a merge commit.`
       : 'Driven by factory-run.mjs; each task ran through factory-loop.mjs and was approved by the owner. Merge when CI is green, with a merge commit.',
   ].join('\n');
-  const pr = spawnSync('gh', ['pr', 'create', '--base', defaultBranch(), '--head', currentBranch, '--title', change, '--body', body], { stdio: 'inherit' });
-  if (pr.status !== 0) console.log('Could not open the pull request with gh. Open it on GitHub instead, then run with --close-out.');
-  else await closeOut(currentBranch);
+  const open = pullRequestFor(currentBranch);
+  if (open && open.state === 'OPEN') {
+    // factory-ci.mjs opened a draft pull request for the plan: fill it in and mark it ready, and keep
+    // its link to the issue, so merging still closes the issue.
+    const oldBody = run(`gh pr view ${open.number} --json body --jq .body`).stdout ?? '';
+    const closes = /Closes #\d+/.exec(oldBody)?.[0];
+    spawnSync('gh', ['pr', 'edit', String(open.number), '--body', closes ? `${body}\n\n${closes}.` : body], { stdio: ['ignore', 'ignore', 'inherit'] });
+    spawnSync('gh', ['pr', 'ready', String(open.number)], { stdio: ['ignore', 'ignore', 'inherit'] });
+    log(`Gate 4: updated and marked ready pull request #${open.number}`);
+    console.log(`Updated pull request #${open.number} and marked it ready for review.`);
+    if (answers) {
+      console.log('When CI is green, comment /factory close-out on the pull request.');
+      process.exit(0);
+    }
+    await closeOut(currentBranch);
+  } else {
+    const pr = spawnSync('gh', ['pr', 'create', '--base', defaultBranch(), '--head', currentBranch, '--title', change, '--body', body], { stdio: 'inherit' });
+    if (pr.status !== 0) console.log('Could not open the pull request with gh. Open it on GitHub instead, then run with --close-out.');
+    else await closeOut(currentBranch);
+  }
 }
 console.log('\nDone. Merging stays with you, after CI is green.');
 process.exit(0);

@@ -10,6 +10,7 @@
   "drafterCommand": "claude -p --tools Read,Grep,Glob",
   "planReviewerCommand": "codex exec --sandbox read-only -",
   "planFixerCommand": "claude -p --tools Read,Grep,Glob,Edit,Write --permission-mode acceptEdits",
+  "proposerCommand": "claude -p --permission-mode acceptEdits --tools Read,Grep,Glob,Edit,Write,Bash --allowedTools \"Bash(openspec:*)\"",
   "protectedPaths": [
     "*.feature"
   ],
