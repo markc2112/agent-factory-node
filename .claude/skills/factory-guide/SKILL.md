@@ -30,7 +30,7 @@ Take the first row that matches.
 | `docs/decisions.md` not filled in | Grill Me (section 3). | You, with the owner answering |
 | `FILL IN` markers left in `AGENTS.md` or `openspec/config.yaml` | Fill them in from `docs/decisions.md`, show the owner, commit. | You |
 | An open change whose planning files are not committed | Show the files, then commit them. | You, after the owner agrees |
-| An open change with no tasks ticked, or some ticked | The owner runs the driver: `node factory-run.mjs --change <name>`. It resumes where it stopped. | Owner |
+| An open change with no tasks ticked, or some ticked | The owner runs the driver: `node factory-run.mjs --change <name>`, or with `--auto` to stop only for the plan, for failed checks or review findings, and for the close-out. It resumes where it stopped. | Owner |
 | An open change with every task ticked and no pull request | The owner runs the driver again: it goes straight to gate 4 (pull request) and gate 5 (close-out). | Owner |
 | An open change with every task ticked and a pull request, open or merged | The owner runs `node factory-run.mjs --change <name> --close-out`. If the pull request was already merged, the driver opens a new one for the close-out. | Owner |
 | No open change, and a requirement in `docs/decisions.md` with no spec in `openspec/specs/` | Offer to propose it (section 4). Suggest the first such requirement in order. | You, after the owner agrees |

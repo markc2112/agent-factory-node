@@ -172,6 +172,7 @@ const reviewPrompt = [
   added.length > 0 ? `New files, not in the diff (read each one): ${added.join(', ')}` : 'No new files.',
   'Report only: scope creep, tests that would pass for the wrong reason, claims in the diff that the code does not support, rules in AGENTS.md that were broken, code that breaks a principle in docs/architecture.md or a decision record in docs/adr/, and operational concerns (metrics, alerts, performance, scalability) that the prompt says this task must deliver but the diff does not.',
   'Do not edit any file.',
+  'End with one line on its own: VERDICT: CLEAN if you found nothing to report, or VERDICT: FINDINGS if you reported anything.',
 ].join('\n');
 const review = run(config.reviewerCommand, reviewPrompt);
 const reviewText = `${review.stdout ?? ''}${review.status !== 0 ? `\n(The reviewer exited with code ${review.status}.)\n${review.stderr ?? ''}` : ''}`;

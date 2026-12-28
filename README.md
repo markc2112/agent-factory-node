@@ -9,7 +9,8 @@ What you get on day one:
 - OpenSpec set up for Claude Code, Codex and GitHub Copilot
 - `AGENTS.md` with the light-core rules: test-first, run tests before claiming done, small batches, CI green before merge, and a person merges
 - The factory loop, which runs one task through implement, test, check and review: `factory-loop.mjs` (Node, any platform) and `factory-loop.ps1` (PowerShell), both driven by `factory.config.json`
-- The factory driver, `factory-run.mjs`, which runs a whole OpenSpec change task by task through the loop and stops for your decision at each gate: the plan, each prompt, each result and the pull request
+- The factory driver, `factory-run.mjs`, which runs a whole OpenSpec change task by task through the loop and stops for your decision at each gate: the plan, each prompt, each result and the pull request, or with `--auto` only for the plan, for problems and for the close-out
+- `factory-setup.mjs`, which creates a repository from the template and adds the branch ruleset in one command
 - `gxp/`, an optional add-on for FDA-regulated projects
 - `manufacturing/`, an optional add-on for manufacturing projects that work to industry standards such as ASTM or ISO 9001
 
@@ -21,7 +22,7 @@ You don't need to remember these steps. Start Claude Code in the project folder 
 
 1. **Grill Me.** Claude questions you one question at a time until the scope is agreed, then writes `docs/decisions.md`: the purpose, the rules, what is out of scope, and numbered requirements (REQ-001, REQ-002, ...).
 2. **Plan one requirement.** Ask Claude to propose the next requirement. It uses OpenSpec to write the proposal (including the operational concerns: metrics, alerts, performance and scalability), the design, the requirement with its Gherkin scenarios, and the tasks with their expected test counts. You review and commit it.
-3. **Run the driver:** `node factory-run.mjs --change <name>`.
+3. **Run the driver:** `node factory-run.mjs --change <name>`. Add `--auto` to stop only for the plan, for problems and for the close-out.
    - **Plan (gate 1):** a second model reviews the plan. You approve it, have an agent fix it and review it again, or stop. You confirm which operational concerns the change needs, then say in your own words what the change does and why.
    - **Each task (gates 2 and 3):** an agent drafts the task's prompt and expected counts, which you approve. One model writes the code; the script itself runs the tests and checks and retries with the failures fed back; another model reviews the result. You commit with a short note (drafted for you to accept, edit or rewrite), or redo the task with guidance. The first task writes the Gherkin scenarios, which fail until the code exists.
    - **Pull request (gate 4):** the driver opens it.
@@ -57,7 +58,13 @@ Accounts: Codex needs a ChatGPT plan or an OpenAI API key, and Claude Code needs
 
 ## Start a new project
 
-1. On GitHub, choose **Use this template** and create a private repository. Clone it.
+1. Create the repository. Either run the setup script from a clone of this template, which creates the repository, clones it and adds the branch ruleset:
+
+   ```
+   node factory-setup.mjs --repo <your-name>/<project> [--public]
+   ```
+
+   or, on GitHub, choose **Use this template**, create a private repository and clone it. The script's `--dry-run` shows what it would do, and `--existing` adds only the ruleset to a repository you already have. On GitHub's free plan, rulesets only work on public repositories; for a private one, check CI yourself before every merge.
 2. Check the tools: run `npm ci`, then `npm test`, which should pass 1 of 1 scenarios. `openspec list` should show no changes.
 3. Run a Grill Me session and fill in `docs/decisions.md`.
 4. Fill in the `FILL IN` markers in `AGENTS.md` and `openspec/config.yaml`. Search the repo for `FILL IN` to find them all.
@@ -193,6 +200,7 @@ Before you start, propose the change (the `openspec-propose` skill) and commit i
 | 4. Pull request | Every task is done. | Push and open a pull request with `gh`, or not. Merging always stays with you. |
 | 5. Close-out | The script waits for the pull request's CI run. If it passed, it first asks whether each operational concern you marked as needed was delivered and verified, and posts your answers on the pull request. Then it offers five steps: fill in the "Latest result" and "Date" of every requirement the change adds or modifies in `docs/trace-matrix.md`; add a lessons section to `docs/lessons-learned.md`; add decision records to `docs/adr/`; update `docs/architecture.md`; and validate and archive the change with OpenSpec. An agent drafts the lessons, the records and the architecture update. | Yes or no to each step (each draft can be edited first), then commit and push all of it as one commit, or undo all of it. Merge when CI is green again. If the change's pull request was already merged, the close-out commit goes into a new pull request that the script opens. |
 
+- **`--auto`** keeps gates 1 and 5 with you and runs the rest without stopping. It uses each drafted prompt, commits a task with its drafted note only when every check passed and the reviewer ended with `VERDICT: CLEAN`, and opens the pull request when every task is done. On a failed check, a review finding or a missing draft, it stops and asks as usual, and the pull request says which tasks you decided. Merging stays with you, so read the pull request before you merge.
 - **`--trust-prompts`** skips gate 2 once you trust the drafted prompts.
 - **`--no-teach-back`** skips the own-words questions at gates 1 and 3. Use it sparingly: writing the sentences is how the changes stay yours to explain.
 - **`--skip-plan-review`** skips the plan review at gate 1.

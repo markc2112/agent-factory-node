@@ -149,6 +149,7 @@ Review the change in .factory/diff.patch against the rules in AGENTS.md and the 
 $newFilesText
 Report only: scope creep, tests that would pass for the wrong reason, claims in the diff that the code does not support, rules in AGENTS.md that were broken, code that breaks a principle in docs/architecture.md or a decision record in docs/adr/, and operational concerns (metrics, alerts, performance, scalability) that the prompt says this task must deliver but the diff does not.
 Do not edit any file.
+End with one line on its own: VERDICT: CLEAN if you found nothing to report, or VERDICT: FINDINGS if you reported anything.
 "@
 Invoke-Expression "`$reviewPrompt | $($config.reviewerCommand)" | Tee-Object -FilePath (Join-Path $outDir 'review.md')
 
