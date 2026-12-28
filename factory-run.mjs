@@ -476,6 +476,16 @@ function discardChanges() {
   git('clean -fd -e prompts -e .factory');
 }
 
+// With --answers (run from GitHub), each commit is pushed right away, so work survives a runner
+// that stops in the middle of a run: the next run starts from what is on GitHub.
+function pushNow(what) {
+  if (!answers) return;
+  const branch = git('rev-parse --abbrev-ref HEAD');
+  const pushed = spawnSync('git', ['push', '-q', '-u', 'origin', branch], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  if (pushed.status !== 0) stop(`git push failed after ${what}, so the run stopped:\n${pushed.stderr}`);
+  log(`Pushed ${branch} after ${what}`);
+}
+
 function commitTask(task, s, ownerNote) {
   tickTask(task.id);
   git('add -A');
@@ -489,6 +499,7 @@ function commitTask(task, s, ownerNote) {
   ].join('\n');
   const result = spawnSync('git', ['commit', '-q', '-F', '-'], { input: message, encoding: 'utf8' });
   if (result.status !== 0) stop(`git commit failed:\n${result.stderr}`);
+  pushNow(`task ${task.id}`);
   return git('rev-parse --short HEAD');
 }
 
@@ -718,7 +729,10 @@ async function checkOpsDelivered(branch) {
     }
   }
   log(`Gate 5 operational: ${lines.map((l) => l.slice(2)).join('; ')}`);
-  const comment = ['**Operational concerns, checked by the owner before the merge**', '', ...lines].join('\n');
+  const comment = [
+    ...(answers ? ['> Posted by the factory (factory-run.mjs) from the owner\'s /factory close-out comment.', ''] : []),
+    '**Operational concerns, checked by the owner before the merge**', '', ...lines,
+  ].join('\n');
   writeFileSync(join(outDir, `ops-check-${change}.md`), `${comment}\n`);
   if (spawnSync('gh', ['pr', 'comment', branch, '--body', comment], { stdio: ['ignore', 'ignore', 'inherit'] }).status !== 0) {
     console.log('Could not post the check on the pull request; it is saved in .factory/.');
@@ -1013,6 +1027,7 @@ async function fixPlan(note) {
       stop(`git commit failed, so the revision was discarded:\n${committed.stderr}`);
     }
     const sha = git('rev-parse --short HEAD');
+    pushNow('the plan fix');
     log(`Gate 1 plan fix committed ${sha}: ${note}`);
     console.log(`Committed ${sha}.`);
     return;
