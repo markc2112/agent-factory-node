@@ -25,8 +25,14 @@
 //                     --close-out runs only this gate, for a pull request that is already open.
 //
 // Usage (from the repo root, with the change's planning files committed):
-//   node factory-run.mjs --change <change-name> [--trust-prompts] [--skip-plan-review] [--no-teach-back]
+//   node factory-run.mjs --change <change-name> [--auto] [--trust-prompts] [--skip-plan-review] [--no-teach-back]
 //   node factory-run.mjs --change <change-name> --close-out
+//
+// --auto keeps Gate 1 and Gate 5 with the owner and runs the rest without stopping: it uses each
+// drafted prompt, commits a task (with the drafted note) only when every check passed and the
+// reviewer ended with "VERDICT: CLEAN", and opens the pull request when every task is done. On a
+// failed check, a review finding or a missing draft, it stops and asks as usual. Merging stays
+// with the owner.
 //
 // Commands and agents come from factory.config.json: testCommand, countPattern,
 // drafterCommand, planReviewerCommand and implementerName. Decisions are logged in
@@ -44,6 +50,7 @@ import { readCounts } from './factory-counts.mjs';
 const { values: args } = parseArgs({
   options: {
     change: { type: 'string' },
+    auto: { type: 'boolean', default: false },
     'trust-prompts': { type: 'boolean', default: false },
     'skip-plan-review': { type: 'boolean', default: false },
     'no-teach-back': { type: 'boolean', default: false },
@@ -53,7 +60,7 @@ const { values: args } = parseArgs({
   },
 });
 
-if (!args.change) stop('Usage: node factory-run.mjs --change <change-name> [--trust-prompts] [--skip-plan-review]', 2);
+if (!args.change) stop('Usage: node factory-run.mjs --change <change-name> [--auto] [--trust-prompts] [--skip-plan-review]', 2);
 
 const config = JSON.parse(readFileSync(args.config, 'utf8'));
 const change = args.change;
@@ -141,6 +148,15 @@ function currentCounts() {
   return readCounts(`${result.stdout ?? ''}${result.stderr ?? ''}`, config.countPattern);
 }
 
+// Auto mode (--auto) goes on by itself only when every check passed and the reviewer ended with
+// "VERDICT: CLEAN". Anything else, and the driver stops and asks the owner as usual.
+function reviewIsClean() {
+  const file = join(outDir, 'review.md');
+  if (!existsSync(file)) return false;
+  const verdicts = readFileSync(file, 'utf8').match(/^\s*VERDICT:\s*(CLEAN|FINDINGS)\s*$/gm) ?? [];
+  return verdicts.length > 0 && /CLEAN/.test(verdicts[verdicts.length - 1]);
+}
+
 // Teach-back: the owner says it in their own words. Writing it is what makes it stick, and the
 // answer goes into the record (the pull request or the commit). --no-teach-back skips it.
 async function teachBack(question) {
@@ -154,7 +170,7 @@ async function teachBack(question) {
 
 // Gate 3 note: an agent drafts one or two sentences on what changed and why; the owner accepts,
 // edits or replaces them. Writing your own is still one key away for the tasks that matter most.
-async function taskNote(task, promptFile) {
+async function taskNote(task, promptFile, autoAccept = false) {
   if (args['no-teach-back']) return '';
   let draft = '';
   if (config.drafterCommand) {
@@ -177,6 +193,11 @@ async function taskNote(task, promptFile) {
   if (!draft) return teachBack(`In your own words: what changed in task ${task.id}, and why?`);
   const noteFile = join(outDir, `note-${change}-task-${task.id}.md`);
   writeFileSync(noteFile, `${draft}\n`);
+  if (autoAccept) {
+    console.log(`\nCommit note for task ${task.id} (drafted, accepted in auto mode):\n  ${draft.split('\n').join('\n  ')}`);
+    log(`Gate 3 task ${task.id}: drafted note accepted (auto)`);
+    return draft;
+  }
   for (;;) {
     console.log(`\nCommit note for task ${task.id}:\n  ${readFileSync(noteFile, 'utf8').trim().split('\n').join('\n  ')}`);
     const choice = await ask('Use this note?', { a: 'accept it', e: 'edit it', w: 'write my own' });
@@ -1023,6 +1044,7 @@ if (tasks.every((t) => !t.done)) {
   }
 }
 
+const ownerDecided = []; // tasks where auto mode stopped and the owner decided
 for (const task of tasks) {
   if (task.done) continue;
 
@@ -1058,8 +1080,8 @@ for (const task of tasks) {
     console.log(`  Commit title: ${settings.title}`);
     console.log(`  Expected after the task: ${settings.passed} passed, ${settings.failed} failed`);
     console.log(`  May change: ${settings.allow.join(', ')}${settings.allowProtected ? ' (scenario files allowed)' : ''}`);
-    if (args['trust-prompts']) {
-      log(`Gate 2 task ${task.id}: prompt used without review (--trust-prompts)`);
+    if (args['trust-prompts'] || args.auto) {
+      log(`Gate 2 task ${task.id}: prompt used without review (${args.auto ? '--auto' : '--trust-prompts'})`);
       break;
     }
     const choice = await ask('Run this task with this prompt?', { a: 'approve', e: 'edit the prompt', s: 'skip this task', q: 'quit' });
@@ -1082,12 +1104,26 @@ for (const task of tasks) {
     const choices = exitCode === 0
       ? { c: 'commit and go on', r: 'redo on top of these changes, with a note', f: 'discard and redo fresh, with a note', d: 'discard and stop', s: 'stop and keep the changes' }
       : { r: 'redo on top of these changes, with a note', f: 'discard and redo fresh, with a note', e: 'edit the prompt, discard and redo', d: 'discard and stop', s: 'stop and keep the changes' };
-    const choice = await ask(exitCode === 0 ? 'Accept this task?' : 'What next?', choices);
+    let choice;
+    const autoAccepted = args.auto && exitCode === 0 && reviewIsClean();
+    if (autoAccepted) {
+      console.log('Auto mode: every check passed and the review is clean, so the task is committed.');
+      log(`Gate 3 task ${task.id}: accepted (auto, review clean)`);
+      choice = 'c';
+    } else {
+      if (args.auto) {
+        const reason = exitCode !== 0 ? 'the checks failed' : 'the review reported findings (or gave no verdict)';
+        console.log(`Auto mode: stopping for you, because ${reason}.`);
+        log(`Gate 3 task ${task.id}: auto mode stopped, ${reason}`);
+        if (!ownerDecided.includes(task.id)) ownerDecided.push(task.id);
+      }
+      choice = await ask(exitCode === 0 ? 'Accept this task?' : 'What next?', choices);
+    }
 
     if (choice === 'c') {
-      const ownerNote = await taskNote(task, promptFile);
+      const ownerNote = await taskNote(task, promptFile, autoAccepted);
       const sha = commitTask(task, settings, ownerNote);
-      if (ownerNote) log(`Gate 3 task ${task.id} owner's note: ${ownerNote}`);
+      if (ownerNote) log(`Gate 3 task ${task.id} ${autoAccepted ? 'drafted' : "owner's"} note: ${ownerNote}`);
       if (existsSync(join(outDir, 'review.md'))) {
         writeFileSync(join(outDir, `review-${change}-task-${task.id}.md`), readFileSync(join(outDir, 'review.md'), 'utf8'));
       }
@@ -1131,8 +1167,11 @@ if (remaining.length > 0) {
   stop(`Not every task is done (open: ${remaining.map((t) => t.id).join(', ')}). Run this again to continue.`, 0);
 }
 const currentBranch = git('rev-parse --abbrev-ref HEAD');
-const choice = await ask(`Every task in ${change} is done. Push ${currentBranch} and open a pull request?`, { y: 'yes', n: 'no' });
-log(`Gate 4: ${choice === 'y' ? 'pull request requested' : 'no pull request'}`);
+const choice = args.auto
+  ? 'y'
+  : await ask(`Every task in ${change} is done. Push ${currentBranch} and open a pull request?`, { y: 'yes', n: 'no' });
+if (args.auto) console.log(`\nEvery task in ${change} is done. Auto mode: pushing ${currentBranch} and opening a pull request.`);
+log(`Gate 4: ${choice === 'y' ? `pull request requested${args.auto ? ' (auto)' : ''}` : 'no pull request'}`);
 if (choice === 'y') {
   const push = spawnSync('git', ['push', '-u', 'origin', currentBranch], { stdio: 'inherit' });
   if (push.status !== 0) stop('git push failed. Nothing else was done.');
@@ -1151,7 +1190,9 @@ if (choice === 'y') {
     '',
     ...readTasks().map((t) => `- [x] ${t.id} ${t.text}`),
     '',
-    'Driven by factory-run.mjs; each task ran through factory-loop.mjs and was approved by the owner. Merge when CI is green, with a merge commit.',
+    args.auto
+      ? `Driven by factory-run.mjs in auto mode: the owner approved the plan, and each task ran through factory-loop.mjs. ${ownerDecided.length === 0 ? 'Every task was committed without stopping, because every check passed and the review was clean.' : `Auto mode stopped for the owner's decision on task${ownerDecided.length > 1 ? 's' : ''} ${ownerDecided.join(', ')}; the others were committed without stopping, because every check passed and the review was clean.`} The owner reviews this pull request and merges when CI is green, with a merge commit.`
+      : 'Driven by factory-run.mjs; each task ran through factory-loop.mjs and was approved by the owner. Merge when CI is green, with a merge commit.',
   ].join('\n');
   const pr = spawnSync('gh', ['pr', 'create', '--base', defaultBranch(), '--head', currentBranch, '--title', change, '--body', body], { stdio: 'inherit' });
   if (pr.status !== 0) console.log('Could not open the pull request with gh. Open it on GitHub instead, then run with --close-out.');
