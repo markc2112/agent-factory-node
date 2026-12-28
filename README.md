@@ -249,6 +249,7 @@ The same driver can run from GitHub issues and pull request comments, on a self-
 | Comment `/factory approve` with your answers (below) | Runs the driver with `--auto`: each task that passes every check with a clean review is committed and pushed. At the end the pull request is filled in and marked ready |
 | Comment `/factory fix <what to fix>` | An agent revises the plan, and it is reviewed again |
 | Comment `/factory retry <task id> <note>` after auto mode stops on a task | Runs the task again with your note added to its prompt |
+| Comment `/factory resume` after a run stopped part-way, for example because the computer slept | Carries on from the first open task. Each task was pushed as it was committed, so nothing done is lost |
 | Comment `/factory close-out` when CI is green | Runs gate 5: trace matrix, lessons, decision records, architecture update and archive, as one pushed commit |
 | Merge | Nothing: merging stays with you |
 
@@ -266,13 +267,13 @@ Summary: <what the change does and why this design, in your own words>
 
 For each concern, write `needed`, `not needed` or `missing` (needed, but not in the plan: an agent adds it, and the plan is reviewed again). Leave out `Architecture` until the project has principles or decision records; otherwise write `follows`, `departs: <why you approve it>` or `remove`. For the close-out, add `Metrics: delivered` or `Metrics: not delivered: <why merge anyway>` for each needed concern, and `Lessons: skip`, `Decision records: skip`, `Architecture: skip`, `Trace: skip` or `Archive: skip` to leave a step out. The drafted lessons, records and architecture update are added to the close-out commit, so read them in the pull request before you merge.
 
-Whenever the factory needs a decision it doesn't have, it posts the question on the pull request, with what you need to decide it (the plan review, or the task's review, test output and diff), and stops.
+Whenever the factory needs a decision it doesn't have, it posts the question on the pull request, with what you need to decide it (the plan review, or the task's review, test output and diff), and stops. Its comments start with "Posted by the factory", because the runner posts them with your own sign-in.
 
 ### Set it up once
 
 1. Keep the repository **private**. The workflow refuses to run in a public one, because there anyone's pull request could run code on your computer.
 2. Register a runner: on GitHub, open the repository's **Settings → Actions → Runners → New self-hosted runner**, choose your computer's system, and run the commands it shows. When `config.sh` asks for labels, add `factory`.
-3. Start it with `./run.sh` in a terminal, signed in as yourself, so it can use your sign-ins. Leave it running while you want the factory to answer; your computer has to be on and awake.
+3. Start it with `./run.sh` in a terminal, signed in as yourself, so it can use your sign-ins. Leave it running while you want the factory to answer. Your computer has to stay on and awake during a run: on a Mac, keep it plugged in with the lid open and run `caffeinate -i` in another terminal. Between runs it can sleep: GitHub keeps a queued job for a self-hosted runner for up to 24 hours.
 4. Run `gh auth setup-git` once, so the factory pushes with your own sign-in. Pushes made with the workflow's own token don't start CI.
 5. Create the `factory` label (Issues → Labels → New label).
 

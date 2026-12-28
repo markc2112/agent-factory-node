@@ -20,6 +20,8 @@
 //
 //   /factory fix <what to fix>              An agent revises the plan; it is reviewed again.
 //   /factory retry <task id> <note>         Runs a task again, with your note added to its prompt.
+//   /factory resume                         Carries on after a run that stopped part-way (the
+//                                           runner's computer slept or restarted, say).
 //   /factory close-out                      Gate 5, after CI is green. Optional lines:
 //   Metrics: delivered | not delivered: <why merge anyway>   (for each needed concern)
 //   Lessons: skip   Decision records: skip   Architecture: skip   Trace: skip   Archive: skip
@@ -61,9 +63,13 @@ function shell(commandLine, input) {
 }
 
 // Posts a comment on an issue or pull request. Long text is cut to fit GitHub's limit.
+// Every comment says it came from the factory: the runner posts with the owner's own sign-in, so
+// without this line the factory's comments would look like the owner's.
+const FROM_FACTORY = '> Posted by the factory (factory-ci.mjs on the runner), not written by the owner.';
 function comment(number, body) {
   const file = join(outDir, 'comment.md');
-  writeFileSync(file, body.length > 60000 ? `${body.slice(0, 60000)}\n\n(cut to fit a comment)\n` : body);
+  const text = `${FROM_FACTORY}\n\n${body}`;
+  writeFileSync(file, text.length > 60000 ? `${text.slice(0, 60000)}\n\n(cut to fit a comment)\n` : text);
   const r = run('gh', ['issue', 'comment', String(number), '--body-file', file]);
   if (r.status !== 0) console.log(`Could not post the comment:\n${r.stderr}`);
 }
@@ -284,9 +290,9 @@ async function plan(issue) {
 async function onComment(pr) {
   const text = (process.env.FACTORY_COMMENT ?? '').replace(/\r/g, '').trim();
   const first = text.split('\n')[0].trim();
-  const m = /^\/factory\s+(approve|fix|retry|close-out)\b\s*(.*)$/i.exec(first);
+  const m = /^\/factory\s+(approve|fix|retry|resume|close-out)\b\s*(.*)$/i.exec(first);
   if (!m) {
-    comment(pr, 'Not a factory command. Use `/factory approve`, `/factory fix <what>`, `/factory retry <task id> <note>` or `/factory close-out`.');
+    comment(pr, 'Not a factory command. Use `/factory approve`, `/factory fix <what>`, `/factory retry <task id> <note>`, `/factory resume` or `/factory close-out`.');
     return;
   }
   const verb = m[1].toLowerCase();
@@ -328,6 +334,8 @@ async function onComment(pr) {
       const r = /^(\d+(?:\.\d+)*)\s+([\s\S]+)$/.exec(rest);
       if (!r) throw new Error('Name the task and say what to change: `/factory retry 1.2 <note>`.');
       answers = { [`retryNote.${r[1]}`]: r[2].trim() };
+    } else if (verb === 'resume') {
+      answers = {};
     } else {
       answers = parseCloseOut(text);
       argv.push('--close-out');
