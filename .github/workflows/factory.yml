@@ -1,0 +1,71 @@
+# Runs the factory from GitHub on a self-hosted runner on your own computer, with the agents you
+# are already signed in to there. See "Running the factory from GitHub" in the README.
+#
+# - Add the label "factory" to an issue: an agent proposes an OpenSpec change for it, a second
+#   agent reviews it, and a draft pull request asks for gate 1.
+# - Comment /factory approve | fix | retry | close-out on that pull request to answer the gates.
+#
+# It runs only for the repository owner, and only in a private repository: on a public one,
+# anyone's pull request could run code on your computer.
+name: factory
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: >-
+      github.event_name == 'issues' &&
+      github.event.label.name == 'factory' &&
+      github.event.sender.login == github.repository_owner &&
+      github.event.repository.private
+    runs-on: [self-hosted, factory]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          clean: false
+          fetch-depth: 0
+          # Pushes then use your own git sign-in, so CI runs on them (pushes made with the
+          # workflow's token do not start other workflows).
+          persist-credentials: false
+      - run: npm ci
+      - name: Propose a change for the issue
+        env:
+          FACTORY_ACTOR: ${{ github.event.sender.login }}
+          FACTORY_OWNER: ${{ github.repository_owner }}
+        run: node factory-ci.mjs plan --issue ${{ github.event.issue.number }}
+
+  command:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/factory') &&
+      github.event.comment.user.login == github.repository_owner &&
+      github.event.repository.private
+    runs-on: [self-hosted, factory]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          clean: false
+          fetch-depth: 0
+          persist-credentials: false
+      - run: npm ci
+      - name: Run the owner's command
+        env:
+          FACTORY_ACTOR: ${{ github.event.comment.user.login }}
+          FACTORY_OWNER: ${{ github.repository_owner }}
+          # Passed in the environment, never pasted into the shell command.
+          FACTORY_COMMENT: ${{ github.event.comment.body }}
+        run: node factory-ci.mjs comment --pr ${{ github.event.issue.number }}

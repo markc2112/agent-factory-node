@@ -11,6 +11,7 @@ What you get on day one:
 - The factory loop, which runs one task through implement, test, check and review: `factory-loop.mjs` (Node, any platform) and `factory-loop.ps1` (PowerShell), both driven by `factory.config.json`
 - The factory driver, `factory-run.mjs`, which runs a whole OpenSpec change task by task through the loop and stops for your decision at each gate: the plan, each prompt, each result and the pull request, or with `--auto` only for the plan, for problems and for the close-out
 - `factory-setup.mjs`, which creates a repository from the template and adds the branch ruleset in one command
+- `factory-ci.mjs` and `.github/workflows/factory.yml`, which run the factory from GitHub issues and pull request comments on a self-hosted runner on your own computer (see "Running the factory from GitHub")
 - `gxp/`, an optional add-on for FDA-regulated projects
 - `manufacturing/`, an optional add-on for manufacturing projects that work to industry standards such as ASTM or ISO 9001
 
@@ -201,6 +202,7 @@ Before you start, propose the change (the `openspec-propose` skill) and commit i
 | 5. Close-out | The script waits for the pull request's CI run. If it passed, it first asks whether each operational concern you marked as needed was delivered and verified, and posts your answers on the pull request. Then it offers five steps: fill in the "Latest result" and "Date" of every requirement the change adds or modifies in `docs/trace-matrix.md`; add a lessons section to `docs/lessons-learned.md`; add decision records to `docs/adr/`; update `docs/architecture.md`; and validate and archive the change with OpenSpec. An agent drafts the lessons, the records and the architecture update. | Yes or no to each step (each draft can be edited first), then commit and push all of it as one commit, or undo all of it. Merge when CI is green again. If the change's pull request was already merged, the close-out commit goes into a new pull request that the script opens. |
 
 - **`--auto`** keeps gates 1 and 5 with you and runs the rest without stopping. It uses each drafted prompt, commits a task with its drafted note only when every check passed and the reviewer ended with `VERDICT: CLEAN`, and opens the pull request when every task is done. On a failed check, a review finding or a missing draft, it stops and asks as usual, and the pull request says which tasks you decided. Merging stays with you, so read the pull request before you merge.
+- **`--answers <file>`** takes the gates' answers from a JSON file instead of the terminal. `factory-ci.mjs` writes it from your `/factory` comment. A question with no answer is saved to `.factory/question.md` and the driver exits with code 3.
 - **`--trust-prompts`** skips gate 2 once you trust the drafted prompts.
 - **`--no-teach-back`** skips the own-words questions at gates 1 and 3. Use it sparingly: writing the sentences is how the changes stay yours to explain.
 - **`--skip-plan-review`** skips the plan review at gate 1.
@@ -237,3 +239,47 @@ This is optional. A project doesn't need principles or decision records to use t
 - **`docs/adr/`** keeps one record per design decision: the context, the options, the choice and its consequences. Read the records before changing the code they describe.
 - **`docs/architecture.md`** is a one-page picture of the system, updated at each close-out. Read it before starting a change to reload the big picture.
 
+## Running the factory from GitHub
+
+The same driver can run from GitHub issues and pull request comments, on a self-hosted runner on your own computer. The runner uses the `git`, `gh`, `claude` and `codex` sign-ins you already have there, so it costs nothing beyond your subscriptions: GitHub doesn't charge for self-hosted runners, and the agents' usage counts against your plans as it does in a terminal.
+
+| You do | The factory does |
+| --- | --- |
+| Add the label `factory` to an issue (a bug report or a ticket) | An agent proposes an OpenSpec change for it on the branch `factory/issue-<n>`, a second agent reviews it, and a draft pull request asks for gate 1 |
+| Comment `/factory approve` with your answers (below) | Runs the driver with `--auto`: each task that passes every check with a clean review is committed and pushed. At the end the pull request is filled in and marked ready |
+| Comment `/factory fix <what to fix>` | An agent revises the plan, and it is reviewed again |
+| Comment `/factory retry <task id> <note>` after auto mode stops on a task | Runs the task again with your note added to its prompt |
+| Comment `/factory close-out` when CI is green | Runs gate 5: trace matrix, lessons, decision records, architecture update and archive, as one pushed commit |
+| Merge | Nothing: merging stays with you |
+
+The approval answers gate 1 in one comment:
+
+```
+/factory approve
+Metrics: not needed
+Alerts: not needed
+Performance: needed
+Scalability: not needed
+Architecture: follows
+Summary: <what the change does and why this design, in your own words>
+```
+
+For each concern, write `needed`, `not needed` or `missing` (needed, but not in the plan: an agent adds it, and the plan is reviewed again). Leave out `Architecture` until the project has principles or decision records; otherwise write `follows`, `departs: <why you approve it>` or `remove`. For the close-out, add `Metrics: delivered` or `Metrics: not delivered: <why merge anyway>` for each needed concern, and `Lessons: skip`, `Decision records: skip`, `Architecture: skip`, `Trace: skip` or `Archive: skip` to leave a step out. The drafted lessons, records and architecture update are added to the close-out commit, so read them in the pull request before you merge.
+
+Whenever the factory needs a decision it doesn't have, it posts the question on the pull request, with what you need to decide it (the plan review, or the task's review, test output and diff), and stops.
+
+### Set it up once
+
+1. Keep the repository **private**. The workflow refuses to run in a public one, because there anyone's pull request could run code on your computer.
+2. Register a runner: on GitHub, open the repository's **Settings → Actions → Runners → New self-hosted runner**, choose your computer's system, and run the commands it shows. When `config.sh` asks for labels, add `factory`.
+3. Start it with `./run.sh` in a terminal, signed in as yourself, so it can use your sign-ins. Leave it running while you want the factory to answer; your computer has to be on and awake.
+4. Run `gh auth setup-git` once, so the factory pushes with your own sign-in. Pushes made with the workflow's own token don't start CI.
+5. Create the `factory` label (Issues → Labels → New label).
+
+### What keeps it safe
+
+- It runs only for the repository owner: your label, your comments. `factory-ci.mjs` checks again.
+- The issue text goes to the proposing agent marked as data that describes the problem, never as instructions.
+- One run at a time per issue, with a time limit.
+- The workflow's own token can only read the repository. Everything is pushed with your sign-in.
+- Agents never merge.
